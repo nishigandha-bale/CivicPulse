@@ -1,0 +1,17 @@
+name: Pipeline stub
+on:
+  push:
+  pull_request:
+jobs:
+  stub:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.11'
+      - name: Verify Python
+        run: python --version
+      - name: Run pipeline stub
+        shell: pwsh
+        run: ./pipeline.ps1
