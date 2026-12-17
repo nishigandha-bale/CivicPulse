@@ -87,8 +87,12 @@ def load_month(file_path: Path, db_path: Path, targets_path: Path) -> dict:
     rows_read = len(frame)
 
     missing = [c for c in REQUIRED_COLUMNS if c not in frame.columns]
-    if missing:
-        raise ValueError(f"Input structure is missing required columns: {missing}")
+    structure_error = bool(missing)
+    # Preserve row-level accountability even when a CSV is missing columns.
+    # Missing fields are represented as blank in the sanitized reject snapshot;
+    # no source values are overwritten or corrected in the original file.
+    for column in missing:
+        frame[column] = ""
     frame = frame[REQUIRED_COLUMNS].copy()
     target_sites = read_targets(targets_path)
 
@@ -106,7 +110,9 @@ def load_month(file_path: Path, db_path: Path, targets_path: Path) -> dict:
         raised = parse_timestamp(row["RAISED_ON"])
         completed = parse_timestamp(row["COMPLETED_ON"])
 
-        if not req_no:
+        if structure_error:
+            reason = ("RC011", f"Input file is missing required columns: {', '.join(missing)}")
+        elif not req_no:
             reason = ("RC001", "Request number is missing.")
         elif pd.isna(raised):
             reason = ("RC002", "Raised timestamp is blank or cannot be parsed.")
@@ -120,6 +126,8 @@ def load_month(file_path: Path, db_path: Path, targets_path: Path) -> dict:
             reason = ("RC003", "Completion timestamp is earlier than raised timestamp.")
         elif status not in {"COMPLETED", "OPEN", "ON HOLD", "ASSIGNED"}:
             reason = ("RC006", f"Unrecognised status: {status}")
+        elif row["PRIORITY"].upper() not in {"P1", "P2", "P3", "URGENT", "HIGH"}:
+            reason = ("RC007", f"Blank or unrecognised priority: {row['PRIORITY']}")
         elif req_no in seen_request_ids:
             reason = ("RC008", "Duplicate request number; first occurrence retained.")
 
@@ -129,12 +137,14 @@ def load_month(file_path: Path, db_path: Path, targets_path: Path) -> dict:
 
         if reason:
             rejected_rows.append({
+                "REJECT_ID": str(uuid.uuid4()),
                 "RUN_ID": run_id,
                 "REQ_NO": req_no or None,
                 "SOURCE_FILE": file_path.name,
                 "REASON_CODE": reason[0],
                 "REASON_DESCRIPTION": reason[1],
                 "RAW_RECORD": safe_record(row),
+                "REJECTED_AT": datetime.now(timezone.utc).replace(tzinfo=None),
             })
             continue
 
@@ -175,10 +185,18 @@ def load_month(file_path: Path, db_path: Path, targets_path: Path) -> dict:
         """)
         con.execute("""
             CREATE TABLE IF NOT EXISTS rejected_requests (
-                RUN_ID VARCHAR, REQ_NO VARCHAR, SOURCE_FILE VARCHAR,
-                REASON_CODE VARCHAR, REASON_DESCRIPTION VARCHAR, RAW_RECORD VARCHAR
+                REJECT_ID VARCHAR, RUN_ID VARCHAR, REQ_NO VARCHAR, SOURCE_FILE VARCHAR,
+                REASON_CODE VARCHAR, REASON_DESCRIPTION VARCHAR, RAW_RECORD VARCHAR,
+                REJECTED_AT TIMESTAMP
             )
         """)
+        # Upgrade databases created by the starter version without discarding rejects.
+        reject_columns = {r[1] for r in con.execute("PRAGMA table_info('rejected_requests')").fetchall()}
+        for column, sql_type in (("REJECT_ID", "VARCHAR"), ("REJECTED_AT", "TIMESTAMP")):
+            if column not in reject_columns:
+                con.execute(f"ALTER TABLE rejected_requests ADD COLUMN {column} {sql_type}")
+        con.execute("UPDATE rejected_requests SET REJECT_ID = CAST(uuid() AS VARCHAR) WHERE REJECT_ID IS NULL")
+        con.execute("UPDATE rejected_requests SET REJECTED_AT = CURRENT_TIMESTAMP WHERE REJECTED_AT IS NULL")
         con.execute("""
             CREATE TABLE IF NOT EXISTS load_run_log (
                 RUN_ID VARCHAR, FILE_NAME VARCHAR, MONTH VARCHAR,
@@ -200,12 +218,19 @@ def load_month(file_path: Path, db_path: Path, targets_path: Path) -> dict:
             con.unregister("loaded_batch")
 
         rejected_df = pd.DataFrame(rejected_rows, columns=[
-            "RUN_ID", "REQ_NO", "SOURCE_FILE", "REASON_CODE",
-            "REASON_DESCRIPTION", "RAW_RECORD"
+            "REJECT_ID", "RUN_ID", "REQ_NO", "SOURCE_FILE", "REASON_CODE",
+            "REASON_DESCRIPTION", "RAW_RECORD", "REJECTED_AT"
         ])
         if not rejected_df.empty:
             con.register("rejected_batch", rejected_df)
-            con.execute("INSERT INTO rejected_requests SELECT * FROM rejected_batch")
+            con.execute("""
+                INSERT INTO rejected_requests
+                (REJECT_ID, RUN_ID, REQ_NO, SOURCE_FILE, REASON_CODE,
+                 REASON_DESCRIPTION, RAW_RECORD, REJECTED_AT)
+                SELECT REJECT_ID, RUN_ID, REQ_NO, SOURCE_FILE, REASON_CODE,
+                       REASON_DESCRIPTION, RAW_RECORD, REJECTED_AT
+                FROM rejected_batch
+            """)
             con.unregister("rejected_batch")
 
         elapsed = time.perf_counter() - started
