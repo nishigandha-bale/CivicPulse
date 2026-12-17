@@ -1,8 +1,15 @@
 .venv/
 __pycache__/
 *.py[cod]
-.pytest_cache/
-.env
 *.egg-info/
-dist/
 build/
+dist/
+# Client raw data contains personal information; never commit it.
+data/raw/*
+!data/raw/.gitkeep
+# Local database and generated outputs
+data/*.duckdb
+data/*.wal
+data/processed/*
+logs/*
+!logs/.gitkeep

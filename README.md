@@ -1,60 +1,58 @@
-# CivicPulse
+# CivicPulse – Monthly AEFS Data Loader
 
-Python 3.11+ starter project with a Dockerfile, Windows-friendly one-command pipeline stub, and GitHub Actions CI.
+This update implements the first end-to-end monthly load for **November 2025**.
 
-## Requirements
+## What the loader does
 
-- Python 3.11 or newer
-- Git
-- Docker (optional; only needed to build the container)
+- Reads the monthly CSV with pandas and validates the required file structure.
+- Parses the mixed date formats found in the source.
+- Sets aside invalid records, TEST rows, amenity bookings, visitor passes and duplicate request numbers with reason codes.
+- Keeps blank-site requests as `UNALLOCATED`, as required by the BRD.
+- Does not write resident names or mobile numbers into DuckDB, rejects, run logs or exports.
+- Loads accepted requests into DuckDB and writes a Parquet output.
+- Appends a run-log row and a data-quality count by reason code.
+- Re-loading the same monthly source replaces that month's loaded/rejected records instead of duplicating them; the run history remains available.
 
-## Windows PowerShell quick start
+## Project setup (Python 3.11+)
 
-If multiple versions of Python are installed, select 3.11 explicitly:
+Extract the project and source data. The first monthly CSV and targets reference file are already in `data/raw/`.
+
+In PowerShell, from the `CivicPulse` folder, run:
 
 ```powershell
-py -3.11 -m venv .venv
-.\.venv\Scripts\Activate.ps1
-python --version
 python -m pip install -r requirements.txt
+python -m pip install -e .
+python -m civicpulse.load_month --file data/raw/AEFS_requests_2025_11.csv
+```
+
+Or run the project wrapper:
+
+```powershell
 .\pipeline.ps1
 ```
 
-If your installed Python is 3.12 or newer instead, use `py -3.12 -m venv .venv` or `python -m venv .venv` with a verified version of 3.11+.
+The wrapper performs dependency installation and executes the November 2025 load in one command.
 
-If PowerShell prevents activation, you can still run the pipeline without activating the environment:
+## Outputs
 
-```powershell
-.\.venv\Scripts\python.exe --version
-powershell -NoProfile -ExecutionPolicy Bypass -File .\pipeline.ps1
-```
+| Output | Purpose |
+|---|---|
+| `data/civicpulse.duckdb` | DuckDB database with `raw_requests`, `rejected_requests`, and `load_run_log` |
+| `data/processed/AEFS_requests_2025_11.parquet` | Accepted November 2025 records |
+| `logs/load_run_log.csv` | Run history, including rows read, loaded, set aside and duration |
+| `logs/AEFS_requests_2025_11_quality_by_reason.csv` | Rejection/exclusion counts by reason code |
 
-The pipeline stub prints `CivicPulse pipeline stub executed successfully.` and exits with code 0. It does not require Make, Chocolatey, or Docker. Lint, tests, and Docker build are future extensions.
+## Required reconciliation
 
-## Docker (optional)
+For each run:
 
-```powershell
-docker build -t civicpulse .
-docker run --rm civicpulse
-```
+`ROWS_READ = ROWS_LOADED + ROWS_SET_ASIDE`
 
-## Push to GitHub
+The loader checks this before writing and verifies the resulting DuckDB row counts after the load.
 
-Create an **empty** repository inside your GitHub team/organization, then in this extracted folder run:
+## Validation / interpretation notes
 
-```powershell
-git init
-git add .
-git commit -m "Initialize CivicPulse Python project"
-git branch -M main
-git remote add origin https://github.com/OWNER/CivicPulse.git
-git push -u origin main
-```
-
-Replace `OWNER` with your GitHub username or organization. If Git has not been configured, set `git config --global user.name` and `git config --global user.email` first.
-
-## Acceptance checks
-
-1. Open the GitHub repo and confirm `README.md` and `requirements.txt` are present.
-2. In the Python virtual environment run `python --version`; confirm it prints Python 3.11 or newer.
-3. Run `.\pipeline.ps1`; confirm the success message and a zero exit code.
+- Category-to-priority mapping has not been invented; source priority is retained as supplied. The BRD lists the mapping as an open client dependency.
+- The target file is used to validate site names and resolve the documented common aliases. Empty site values are retained as `UNALLOCATED`.
+- This first task loads one month only. The other monthly exports are intentionally not loaded yet.
+- Source CSVs are retained unchanged in `data/raw/`. Do not commit raw source data to version control.

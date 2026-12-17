@@ -4,10 +4,13 @@ build-backend = "setuptools.build_meta"
 
 [project]
 name = "civicpulse"
-version = "0.1.0"
-description = "CivicPulse Python starter"
+version = "0.2.0"
+description = "CivicPulse AEFS monthly data loading pipeline"
 requires-python = ">=3.11"
-dependencies = []
+dependencies = [
+  "duckdb==1.4.3",
+  "pandas>=2.2,<3.0",
+]
 
 [tool.setuptools.packages.find]
 where = ["src"]
