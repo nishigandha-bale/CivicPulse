@@ -1,73 +1,70 @@
-# CivicPulse – AEFS Data Loader (Rejects and Row Accounting)
+# CivicPulse – AEFS Monthly Data Loader
 
-This update completes the row-level rejects workflow for the CivicPulse ingestion pipeline.
+## Task: Load and check all twelve monthly files
 
-## What the loader does
+The project includes the twelve original monthly exports from November 2025 through October 2026, plus `AEFS_requests_targets.csv`, under `data/raw/`.
 
-- Reads a monthly AEFS CSV and validates its required structure.
-- Parses the mixed timestamp formats found in the supplied exports.
-- Sets aside failing or out-of-scope rows in `rejected_requests`; it never silently drops or edits them.
-- Assigns the reason codes documented in `docs/design.md` (RC001–RC011) where the corresponding validation can be established from the available input/reference data.
-- Stores the source filename, reason code, explanation, a sanitized raw-record snapshot, unique reject ID and rejection timestamp for every rejected row.
-- Excludes resident names and mobile numbers from rejects, logs and generated outputs.
-- Keeps blank-site requests as `UNALLOCATED`, as required by the BRD.
-- Loads accepted requests into DuckDB and writes a Parquet output.
-- Appends a run-log row and data-quality counts by reason code.
-- Re-loading the same source replaces that source's current loaded/rejected rows while retaining run history.
+### 1. Install dependencies
 
-## Run
-
-From the `CivicPulse` folder with Python 3.11+:
+Run these commands from the `CivicPulse` folder in PowerShell:
 
 ```powershell
 python -m pip install -r requirements.txt
 python -m pip install -e .
-python -m civicpulse.load_month --file data/raw/AEFS_requests_2025_11.csv
 ```
 
-## Reject table
-
-`rejected_requests` contains:
-
-- `REJECT_ID`, `RUN_ID`, `REQ_NO`, `SOURCE_FILE`
-- `REASON_CODE`, `REASON_DESCRIPTION`, `RAW_RECORD`, `REJECTED_AT`
-
-The reason-code definitions are maintained in `docs/design.md` under **4. Row-Check Reason Codes**. `RAW_RECORD` is deliberately sanitized to omit `RESIDENT` and `MOBILE`, consistent with the BRD privacy requirements.
-
-## Required reconciliation
-
-For every input file:
-
-`ROWS_READ = ROWS_LOADED + ROWS_SET_ASIDE`
-
-The loader checks this before writing and verifies the corresponding DuckDB row counts after loading. A deliberately blank `RAISED_ON` test row is expected to be rejected as `RC002`.
-
-## Verify the repeat-load task
-
-Run the integration tests from the project root with one command:
+### 2. Load all twelve files
 
 ```powershell
-python -m unittest discover -s tests -v
+python -m civicpulse.load_all_months
 ```
 
-`tests/test_repeat_load.py` loads a deterministic November 2025 fixture twice into a temporary DuckDB database. It prints the row count after each load and asserts that the counts are identical, that the database contains no duplicate rows for the month, and that both attempts remain in the run log. The fixture is generated inside the test, so it does not require or expose the client raw files.
+The loader processes the twelve files in chronological order. Each file is loaded through the existing row-validation loader. A repeated source file replaces that month's current loaded and rejected rows, while the run history is retained.
 
-## Verify the rejects task
+### 3. Verify forward and reverse loading
 
-The same command also runs the row-level rejects integration test.
+```powershell
+python -m civicpulse.load_all_months --verify-order
+```
 
-The test writes a one-row `known_bad.csv` fixture with an empty `RAISED_ON`, runs the loader, and verifies that `TEST-BAD-001` appears in `rejected_requests` with `RC002` and the source filename. It also verifies that resident name and mobile number are not copied into `RAW_RECORD`.
+This verification creates two temporary DuckDB databases, loads one in chronological order and the other in reverse order, and checks:
 
-To inspect a reject in DuckDB:
+- twelve monthly partitions are present;
+- each run log contains exactly one successful run for each month;
+- `ROWS_READ = ROWS_LOADED + ROWS_SET_ASIDE` for every file;
+- no duplicate `REQ_NO` remains in the loaded table;
+- forward and reverse loads have identical per-month and total row counts.
+
+The temporary verification databases are removed after the check. The normal load command writes `data/civicpulse.duckdb`, monthly Parquet files under `data/processed/`, quality summaries under `logs/`, and the run log at `logs/load_run_log.csv`.
+
+### 4. Useful SQL checks
 
 ```sql
-SELECT REQ_NO, SOURCE_FILE, REASON_CODE, REASON_DESCRIPTION
-FROM rejected_requests
-WHERE REQ_NO = 'TEST-BAD-001';
+-- All twelve months and their final loaded row counts
+SELECT LOAD_MONTH, COUNT(*) AS ROW_COUNT
+FROM raw_requests
+GROUP BY LOAD_MONTH
+ORDER BY LOAD_MONTH;
+
+-- Must return zero rows
+SELECT REQ_NO, COUNT(*) AS ROW_COUNT
+FROM raw_requests
+GROUP BY REQ_NO
+HAVING COUNT(*) > 1;
+
+-- Must show one run for each month after a clean 12-file load
+SELECT MONTH, COUNT(*) AS RUNS
+FROM load_run_log
+GROUP BY MONTH
+ORDER BY MONTH;
+
+-- Row accounting by load
+SELECT FILE_NAME, ROWS_READ, ROWS_LOADED, ROWS_SET_ASIDE,
+       ROWS_READ - ROWS_LOADED - ROWS_SET_ASIDE AS DIFFERENCE
+FROM load_run_log
+ORDER BY MONTH;
 ```
 
-## Notes
+### Important data-handling note
 
-- The category-to-priority mapping is an outstanding client dependency in the BRD; this loader does not invent that mapping.
-- Site names are checked against the targets file, with the documented aliases resolved. Empty site values are retained as `UNALLOCATED`.
-- Raw source files are retained unchanged and must not be committed to version control.
+The source exports are retained unchanged in `data/raw/` for this local task. They contain personal resident information. Do not commit the raw CSV files, DuckDB database, or generated extracts to a public repository. Resident names and mobile numbers are excluded from the loader's rejected-record snapshots and operational logs.
