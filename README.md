@@ -42,13 +42,19 @@ For every input file:
 
 The loader checks this before writing and verifies the corresponding DuckDB row counts after loading. A deliberately blank `RAISED_ON` test row is expected to be rejected as `RC002`.
 
-## Verify the rejects task
+## Verify the repeat-load task
 
-Run the integration test from the project root:
+Run the integration tests from the project root with one command:
 
 ```powershell
 python -m unittest discover -s tests -v
 ```
+
+`tests/test_repeat_load.py` loads a deterministic November 2025 fixture twice into a temporary DuckDB database. It prints the row count after each load and asserts that the counts are identical, that the database contains no duplicate rows for the month, and that both attempts remain in the run log. The fixture is generated inside the test, so it does not require or expose the client raw files.
+
+## Verify the rejects task
+
+The same command also runs the row-level rejects integration test.
 
 The test writes a one-row `known_bad.csv` fixture with an empty `RAISED_ON`, runs the loader, and verifies that `TEST-BAD-001` appears in `rejected_requests` with `RC002` and the source filename. It also verifies that resident name and mobile number are not copied into `RAW_RECORD`.
 
