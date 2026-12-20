@@ -1,0 +1,7 @@
+Metadata-Version: 2.4
+Name: civicpulse
+Version: 0.2.0
+Summary: CivicPulse AEFS monthly data loading pipeline
+Requires-Python: >=3.11
+Requires-Dist: duckdb==1.4.3
+Requires-Dist: pandas<3.0,>=2.2

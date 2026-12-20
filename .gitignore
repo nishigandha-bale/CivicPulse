@@ -1,15 +1,14 @@
-.venv/
+# Python
 __pycache__/
 *.py[cod]
-*.egg-info/
-build/
-dist/
-# Client raw data contains personal information; never commit it.
-data/raw/*
-!data/raw/.gitkeep
-# Local database and generated outputs
-data/*.duckdb
-data/*.wal
-data/processed/*
-logs/*
-!logs/.gitkeep
+.venv/
+venv/
+.env
+
+# Local/private data: do not commit source exports or analytical database
+data/raw/*.csv
+data/civicpulse.duckdb
+*.wal
+
+# Generated outputs
+logs/*.csv

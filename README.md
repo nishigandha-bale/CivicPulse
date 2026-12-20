@@ -2,7 +2,7 @@
 
 ## Task: Load and check all twelve monthly files
 
-The project includes the twelve original monthly exports from November 2025 through October 2026, plus `AEFS_requests_targets.csv`, under `data/raw/`.
+The original monthly exports and targets file are supplied separately in `AEFS_requests_Nov25_Oct26.zip`. The packaged dashboard includes the twelve privacy-safe processed Parquet partitions under `processed/`; raw resident data is intentionally excluded from this delivery ZIP.
 
 ### 1. Install dependencies
 
@@ -35,7 +35,7 @@ This verification creates two temporary DuckDB databases, loads one in chronolog
 - no duplicate `REQ_NO` remains in the loaded table;
 - forward and reverse loads have identical per-month and total row counts.
 
-The temporary verification databases are removed after the check. The normal load command writes `data/civicpulse.duckdb`, monthly Parquet files under `data/processed/`, quality summaries under `logs/`, and the run log at `logs/load_run_log.csv`.
+The temporary verification databases are removed after the check. The normal load command writes `data/civicpulse.duckdb`, monthly Parquet files under `processed/`, quality summaries under `logs/`, and the run log at `logs/load_run_log.csv`.
 
 ### 4. Useful SQL checks
 
@@ -68,3 +68,39 @@ ORDER BY MONTH;
 ### Important data-handling note
 
 The source exports are retained unchanged in `data/raw/` for this local task. They contain personal resident information. Do not commit the raw CSV files, DuckDB database, or generated extracts to a public repository. Resident names and mobile numbers are excluded from the loader's rejected-record snapshots and operational logs.
+
+
+## 5. Streamlit dashboard
+
+The Streamlit dashboard is in `app.py`. It provides:
+- date range, category and area/site filters;
+- KPI cards for raised, completed, open and on-hold requests;
+- a ranked site table (ranked by request volume);
+- category volume chart;
+- daily raised/completed trend;
+- an event-based estimated backlog trend.
+
+### Run locally
+
+From the `CivicPulse` project folder:
+
+```powershell
+python -m pip install -r requirements.txt
+python -m streamlit run app.py
+```
+
+Streamlit prints a local URL, usually `http://localhost:8501`. Open it in a browser.
+
+### Publish to a web address
+
+1. Push the project source to a private GitHub repository.
+2. Deploy the repository with Streamlit Community Cloud (or an approved hosting service).
+3. Set the app entry point to `app.py`.
+4. Ensure the deployment has access to the prepared analytics-safe DuckDB database or Parquet files.
+5. Do not upload `data/raw/*.csv`, resident data, or any file containing resident names/mobile numbers to a public repository.
+
+The app reads only analytics-safe columns. If the DuckDB file is unavailable, it falls back to the processed Parquet files.
+
+### Dashboard interpretation
+
+The ranked table is ordered by request volume, not by SLA penalty. The backlog line is explicitly labelled as an event-based estimate because the supplied exports contain current status only and do not provide historical daily status snapshots. Historical hold duration, working-hour calculations and category-to-priority mapping remain subject to the BRD's open points.
