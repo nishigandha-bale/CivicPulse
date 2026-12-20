@@ -104,3 +104,10 @@ The app reads only analytics-safe columns. If the DuckDB file is unavailable, it
 ### Dashboard interpretation
 
 The ranked table is ordered by request volume, not by SLA penalty. The backlog line is explicitly labelled as an event-based estimate because the supplied exports contain current status only and do not provide historical daily status snapshots. Historical hold duration, working-hour calculations and category-to-priority mapping remain subject to the BRD's open points.
+
+
+## 6. Measure definitions and review figures
+
+See [`docs/measures.md`](docs/measures.md) for the five central measure definitions, calculation qualifications, the three exact default-dashboard review figures and a SQL query that reproduces them. A ready-to-send Team Workspace approval message is in [`docs/client_measure_agreement_message.md`](docs/client_measure_agreement_message.md).
+
+The five definitions are proposals pending written client confirmation; this package does not claim that a client reply has been received.
