@@ -1,0 +1,5 @@
+REASON_CODE,REASON_DESCRIPTION,ROW_COUNT
+RC003,Completion timestamp is earlier than raised timestamp.,15
+RC008,Duplicate request number; first occurrence retained.,55
+RC009,TEST record is not a service request.,12
+RC010,Amenity booking or visitor pass is outside service-request scope.,357

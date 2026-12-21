@@ -1,14 +1,6 @@
-# Python
-__pycache__/
-*.py[cod]
 .venv/
-venv/
-.env
-
-# Local/private data: do not commit source exports or analytical database
-data/raw/*.csv
-data/civicpulse.duckdb
+__pycache__/
+output/
+data/raw/
+*.duckdb
 *.wal
-
-# Generated outputs
-logs/*.csv

@@ -1,113 +1,49 @@
-# CivicPulse – AEFS Monthly Data Loader
+# CivicPulse – SQL fact, dimensions and daily table
 
-## Task: Load and check all twelve monthly files
+This package contains documented DuckDB SQL files and a Python runner for the Aravali Estates Facility Services request exports.
 
-The original monthly exports and targets file are supplied separately in `AEFS_requests_Nov25_Oct26.zip`. The packaged dashboard includes the twelve privacy-safe processed Parquet partitions under `processed/`; raw resident data is intentionally excluded from this delivery ZIP.
+## Tables built
 
-### 1. Install dependencies
+| SQL file | Table | Grain |
+|---|---|---|
+| `sql/fact_request.sql` | `fact_request` | One canonical row per request number |
+| `sql/dim_category.sql` | `dim_category` | One row per normalized category |
+| `sql/dim_site.sql` | `dim_site` | One row per site, including `UNALLOCATED` |
+| `sql/dim_calendar.sql` | `dim_calendar` | One row per calendar date |
+| `sql/daily_request_summary.sql` | `daily_request_summary` | Date × category × site |
 
-Run these commands from the `CivicPulse` folder in PowerShell:
+The daily table contains requests opened, completed and still open at end of day. All SQL is executed by `scripts/run_pipeline.py` in dependency order.
 
-```powershell
-python -m pip install -r requirements.txt
-python -m pip install -e .
+## Run in VS Code / terminal
+
+1. Install Python 3.11 or later.
+2. Open this folder in VS Code.
+3. Create and activate a virtual environment:
+   - Windows PowerShell: `py -3.11 -m venv .venv` then `.venv\\Scripts\\Activate.ps1`
+   - macOS/Linux: `python3 -m venv .venv` then `source .venv/bin/activate`
+4. Install packages: `python -m pip install -r requirements.txt`
+5. Keep the supplied `AEFS_requests_Nov25_Oct26.zip` outside version control and run:
+   `python scripts/run_pipeline.py --input "C:/path/to/AEFS_requests_Nov25_Oct26.zip"`
+6. The database is created at `output/civicpulse.duckdb`.
+
+## Data handling and known requirement dependency
+
+- Resident and mobile columns are excluded before data is registered with DuckDB. Do not commit raw exports or generated databases to Git.
+- TEST, amenity booking and visitor pass rows are excluded from service-request measures, per the BRD.
+- Duplicate request numbers are reduced to one canonical record; completed records are preferred when duplicates exist.
+- Missing sites are retained as `UNALLOCATED`.
+- `dim_category.contract_priority` is deliberately NULL until the client-approved category-to-priority mapping is supplied. The BRD identifies this mapping as an open point; entered priority is retained separately in the fact table and is not silently treated as the contract priority.
+- The BRD also identifies completion timestamp reliability, working-hours definition and hold-duration measurement as open points. This first table build does not invent answers to those contract questions.
+
+## Repository hygiene
+
+Recommended `.gitignore` entries:
+
+```gitignore
+.venv/
+__pycache__/
+output/
+data/raw/
+*.duckdb
+*.wal
 ```
-
-### 2. Load all twelve files
-
-```powershell
-python -m civicpulse.load_all_months
-```
-
-The loader processes the twelve files in chronological order. Each file is loaded through the existing row-validation loader. A repeated source file replaces that month's current loaded and rejected rows, while the run history is retained.
-
-### 3. Verify forward and reverse loading
-
-```powershell
-python -m civicpulse.load_all_months --verify-order
-```
-
-This verification creates two temporary DuckDB databases, loads one in chronological order and the other in reverse order, and checks:
-
-- twelve monthly partitions are present;
-- each run log contains exactly one successful run for each month;
-- `ROWS_READ = ROWS_LOADED + ROWS_SET_ASIDE` for every file;
-- no duplicate `REQ_NO` remains in the loaded table;
-- forward and reverse loads have identical per-month and total row counts.
-
-The temporary verification databases are removed after the check. The normal load command writes `data/civicpulse.duckdb`, monthly Parquet files under `processed/`, quality summaries under `logs/`, and the run log at `logs/load_run_log.csv`.
-
-### 4. Useful SQL checks
-
-```sql
--- All twelve months and their final loaded row counts
-SELECT LOAD_MONTH, COUNT(*) AS ROW_COUNT
-FROM raw_requests
-GROUP BY LOAD_MONTH
-ORDER BY LOAD_MONTH;
-
--- Must return zero rows
-SELECT REQ_NO, COUNT(*) AS ROW_COUNT
-FROM raw_requests
-GROUP BY REQ_NO
-HAVING COUNT(*) > 1;
-
--- Must show one run for each month after a clean 12-file load
-SELECT MONTH, COUNT(*) AS RUNS
-FROM load_run_log
-GROUP BY MONTH
-ORDER BY MONTH;
-
--- Row accounting by load
-SELECT FILE_NAME, ROWS_READ, ROWS_LOADED, ROWS_SET_ASIDE,
-       ROWS_READ - ROWS_LOADED - ROWS_SET_ASIDE AS DIFFERENCE
-FROM load_run_log
-ORDER BY MONTH;
-```
-
-### Important data-handling note
-
-The source exports are retained unchanged in `data/raw/` for this local task. They contain personal resident information. Do not commit the raw CSV files, DuckDB database, or generated extracts to a public repository. Resident names and mobile numbers are excluded from the loader's rejected-record snapshots and operational logs.
-
-
-## 5. Streamlit dashboard
-
-The Streamlit dashboard is in `app.py`. It provides:
-- date range, category and area/site filters;
-- KPI cards for raised, completed, open and on-hold requests;
-- a ranked site table (ranked by request volume);
-- category volume chart;
-- daily raised/completed trend;
-- an event-based estimated backlog trend.
-
-### Run locally
-
-From the `CivicPulse` project folder:
-
-```powershell
-python -m pip install -r requirements.txt
-python -m streamlit run app.py
-```
-
-Streamlit prints a local URL, usually `http://localhost:8501`. Open it in a browser.
-
-### Publish to a web address
-
-1. Push the project source to a private GitHub repository.
-2. Deploy the repository with Streamlit Community Cloud (or an approved hosting service).
-3. Set the app entry point to `app.py`.
-4. Ensure the deployment has access to the prepared analytics-safe DuckDB database or Parquet files.
-5. Do not upload `data/raw/*.csv`, resident data, or any file containing resident names/mobile numbers to a public repository.
-
-The app reads only analytics-safe columns. If the DuckDB file is unavailable, it falls back to the processed Parquet files.
-
-### Dashboard interpretation
-
-The ranked table is ordered by request volume, not by SLA penalty. The backlog line is explicitly labelled as an event-based estimate because the supplied exports contain current status only and do not provide historical daily status snapshots. Historical hold duration, working-hour calculations and category-to-priority mapping remain subject to the BRD's open points.
-
-
-## 6. Measure definitions and review figures
-
-See [`docs/measures.md`](docs/measures.md) for the five central measure definitions, calculation qualifications, the three exact default-dashboard review figures and a SQL query that reproduces them. A ready-to-send Team Workspace approval message is in [`docs/client_measure_agreement_message.md`](docs/client_measure_agreement_message.md).
-
-The five definitions are proposals pending written client confirmation; this package does not claim that a client reply has been received.
